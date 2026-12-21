@@ -5,11 +5,16 @@
 /*
  * Building forty cards out of what you drafted.
  *
- * Still no Scryfall: the images come from ids as they do while drafting, and
- * you sort by looking at the cards. Names and mana costs would make this a
- * better builder, and they cost a request per seventy-five cards — worth it
- * when the decklist has to be written out for printing, which is the next
- * phase, and not worth it to move a picture from one pile to another.
+ * The images still come from ids, as they do while drafting, so the piles
+ * draw without asking Scryfall anything. The cards themselves are now asked
+ * for as well — one request for the whole pool — because sorting a pool and
+ * counting its lands are questions about the cards, and the earlier note
+ * here that mana costs were "not worth it to move a picture from one pile to
+ * another" was answering a smaller question than the one people had. Moving
+ * pictures never needed them; deciding which to move does.
+ *
+ * Nothing waits on that request. The piles are drawn, in drafted order, the
+ * moment the view arrives; sorting turns on when the answer does.
  *
  * Legality is `checkDeck`, the same function the handler calls before it
  * accepts anything. This page is showing its answer early, not forming its
@@ -27,7 +32,11 @@ import { DraftError, saveDeck, unlockDeck } from "@/lib/room-client";
 import { cn } from "@/lib/utils";
 
 import { CardZoom, ZoomPip, type Zoom } from "./card-zoom";
+import { useDraftCards } from "@/hooks/use-draft-cards";
+import { countLands, sortDrafted, type SortBy } from "@/lib/draft-cards";
+
 import { PoolNote } from "./pool-note";
+import { SortCards } from "./sort-cards";
 import { SeatKeys } from "./seat-keys";
 import { WayBack } from "./way-back";
 
@@ -68,6 +77,9 @@ export function DeckBuilder({
   const [deck, setDeck] = useState<Deck>(() => view.deck ?? emptyDeck());
   const [busy, setBusy] = useState(false);
   const [zoom, setZoom] = useState<Zoom | null>(null);
+  const [sort, setSort] = useState<SortBy>("drafted");
+
+  const { cards, loading, failed } = useDraftCards(pool);
 
   const zoneOf = useMemo(() => {
     const at = new Map<string, Zone>();
@@ -79,13 +91,26 @@ export function DeckBuilder({
   const piles = useMemo(() => {
     const out: Record<Zone, CardRef[]> = { main: [], side: [], out: [] };
     for (const card of pool) out[zoneOf(card.key)].push(card);
+    for (const zone of Object.keys(out) as Zone[])
+      out[zone] = sortDrafted(out[zone], cards, sort);
     return out;
-  }, [pool, zoneOf]);
+  }, [pool, zoneOf, cards, sort]);
 
   const check = useMemo(
     () => checkDeck(deck, pool.map((c) => c.key)),
     [deck, pool],
   );
+
+  /*
+   * The deck's lands, which is the number that decides whether it works.
+   * Basics added with the buttons above and basics somebody drafted are the
+   * same thing once they are in the deck, so they are counted together.
+   */
+  const lands = useMemo(() => {
+    const drafted = countLands(piles.main, cards);
+    const basic = drafted.basic + check.basics;
+    return { basic, nonbasic: drafted.nonbasic, total: basic + drafted.nonbasic };
+  }, [piles.main, cards, check.basics]);
 
   const move = (key: string) => {
     const to = NEXT[zoneOf(key)];
@@ -211,6 +236,13 @@ export function DeckBuilder({
             </ul>
           </section>
 
+          <SortCards
+            by={sort}
+            onSort={setSort}
+            loading={loading}
+            failed={failed}
+          />
+
           {(["main", "side", "out"] as Zone[]).map((zone) => (
             <section key={zone} className="rounded-lg border p-4">
               <div className="mb-1 flex flex-wrap items-baseline justify-between gap-2">
@@ -218,15 +250,30 @@ export function DeckBuilder({
                   {WHERE[zone].title}
                   <span className="ml-2 text-sm font-normal text-muted-foreground">
                     {zone === "main"
-                      ? `${check.cards} cards + ${check.basics} lands = ${check.total}`
+                      ? `${check.cards} cards + ${check.basics} basics = ${check.total}`
                       : `${piles[zone].length}`}
                     {zone === "side" && " of 5"}
                   </span>
                 </h2>
               </div>
-              <p className="mb-3 text-xs text-muted-foreground">
+              <p className="mb-1 text-xs text-muted-foreground">
                 {WHERE[zone].hint}
               </p>
+              {/*
+                * Said for the deck only. In the other two piles it is a fact
+                * about cards you are not playing, which is not a question
+                * anybody is asking.
+                */}
+              {zone === "main" && !loading && !failed && (
+                <p className="mb-3 text-xs text-muted-foreground">
+                  {lands.total} land{lands.total === 1 ? "" : "s"} —{" "}
+                  {lands.basic} basic, {lands.nonbasic} nonbasic
+                  {lands.nonbasic > 0 &&
+                    ", counting a double-faced card with a land on either side"}
+                  .
+                </p>
+              )}
+              {zone !== "main" && <div className="mb-2" />}
               {piles[zone].length === 0 ? (
                 <p className="text-sm text-muted-foreground">Nothing here.</p>
               ) : (

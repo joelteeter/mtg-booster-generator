@@ -21,7 +21,7 @@
  * picking from this one is foresight a draft at a table does not give you.
  * See docs/async-draft.md.
  */
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -29,7 +29,11 @@ import type { CardRef, PackView } from "@/lib/draft";
 import { artById } from "@/lib/preview";
 import { cn } from "@/lib/utils";
 
+import { useDraftCards } from "@/hooks/use-draft-cards";
+import { countLands, sortDrafted, type SortBy } from "@/lib/draft-cards";
+
 import { CardZoom, ZoomPip, type Zoom } from "./card-zoom";
+import { SortCards } from "./sort-cards";
 import { PoolNote } from "./pool-note";
 import { SeatKeys } from "./seat-keys";
 import { WayBack } from "./way-back";
@@ -62,12 +66,26 @@ export function DraftBoard({
   const [chosen, setChosen] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [zoom, setZoom] = useState<Zoom | null>(null);
+  const [sort, setSort] = useState<SortBy>("drafted");
 
   const board = view.board;
   const you = view.you;
   const pack = you?.pack ?? null;
   const waiting = you?.waiting ?? 0;
   const over = board?.over ?? false;
+
+  /*
+   * What you have taken, as cards rather than ids. Only the pile you own is
+   * looked up — a pack you are picking from is drawn from its images and
+   * asks Scryfall nothing, which is what keeps opening a pack free.
+   */
+  const drafted = useMemo(() => you?.drafted ?? [], [you]);
+  const { cards, loading, failed } = useDraftCards(drafted);
+  const shown = useMemo(
+    () => sortDrafted(drafted, cards, sort),
+    [drafted, cards, sort],
+  );
+  const lands = useMemo(() => countLands(drafted, cards), [drafted, cards]);
 
   const toggle = (pack: PackView, key: string) => {
     if (packId !== pack.id) {
@@ -293,20 +311,35 @@ export function DraftBoard({
         </section>
       )}
 
-      {you && you.drafted.length > 0 && (
+      {you && drafted.length > 0 && (
         <section className="rounded-lg border p-4">
-          <h2 className="mb-2 font-semibold">
-            Your cards ({you.drafted.length})
-          </h2>
+          <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
+            <h2 className="font-semibold">
+              Your cards ({drafted.length})
+              {!loading && !failed && (
+                <span className="ml-2 text-sm font-normal text-muted-foreground">
+                  {lands.basic + lands.nonbasic} land
+                  {lands.basic + lands.nonbasic === 1 ? "" : "s"}
+                  {lands.basic > 0 && ` (${lands.basic} basic)`}
+                </span>
+              )}
+            </h2>
+            <SortCards
+              by={sort}
+              onSort={setSort}
+              loading={loading}
+              failed={failed}
+            />
+          </div>
           <ul className="grid grid-cols-4 gap-1.5 sm:grid-cols-6 md:grid-cols-8">
-            {you.drafted.map((ref, at) => (
+            {shown.map((ref, at) => (
               <li key={ref.key}>
                 {/* Nothing else to do with a card you have taken, so the
                     whole thing opens it. */}
                 <button
                   type="button"
                   aria-label="Look at this card"
-                  onClick={() => setZoom({ cards: you.drafted, at })}
+                  onClick={() => setZoom({ cards: shown, at })}
                   className="block w-full cursor-zoom-in overflow-hidden rounded-[4.5%] transition hover:opacity-80"
                 >
                   <img

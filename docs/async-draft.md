@@ -344,11 +344,36 @@ whoever prints them — if they are printed at all, which by default they are
 not. That is also what keeps the 40 honest: the check counts drafted cards
 *and* basics, so seventeen Forests really do get you to forty.
 
-The builder itself still makes no Scryfall request: the piles are images
-derived from ids, and you sort by looking at them. Names and mana costs would
-make it a better builder and cost a request per seventy-five cards — worth it
-when the decklist has to be written out for printing, which is the next
-phase, and not worth it to move a picture from one pile to another.
+**The builder asks Scryfall what the cards are; the draft never does.** This
+started the other way round. The note here used to say that names and mana
+costs "would make it a better builder" but were not worth a request to move a
+picture from one pile to another, and that was answering a smaller question
+than the one people had: moving a picture never needed them, but deciding
+*which* to move does. Counting a deck's lands and sorting a pool by colour are
+questions about cards, so the browser now asks — one `/cards/collection`
+request for the pool the seat already owns, in `lib/draft-cards.ts`, on the
+browser's side of the seam next to `draft-print.ts`.
+
+What did not change is everything behind that seam. The engine, the function
+and the pool are still ids and nothing else, a pack still draws without
+asking Scryfall anything, and the piles are still on screen before the
+request lands — sorting turns on when the answer does, rather than the page
+waiting for it.
+
+Two things that reading fell out of:
+
+- **a land count, basics and nonbasics apart.** A card with a land on
+  *either* face counts as a nonbasic one, which is the whole reason this
+  reads the faces rather than the card: a modal double-faced card's own type
+  line says `Sorcery // Land`, which is neither answer. Basics added with the
+  buttons and basics somebody drafted are counted together, because once they
+  are in the deck they are the same thing.
+- **sorting by colour, cost, rarity or type.** Lands go last in the first
+  three — a land has no mana value worth curving and no colour worth grouping
+  by — and stay where their rarity puts them in the fourth, because that sort
+  is asking which cards are the best ones and a rare dual land is one of
+  them. Ties break by name and then by when it was drafted, so a pile never
+  reshuffles itself under somebody's hand.
 
 ## Printing
 
@@ -588,8 +613,10 @@ rather than `drafts`, which is one argument to `netlifyBucket`.
 
    - **a pack costs no API request.** `artById` derives Scryfall's CDN path
      from the id, and the view already hands over ids, so a pack appears
-     without asking Scryfall anything. The deck builder will need real card
-     data for a decklist; picking does not.
+     without asking Scryfall anything. Picking never needs more than that.
+     What a seat has already taken is looked up — see "Deck building" — but
+     that is the browser's own business, one request, and no pack waits on
+     it.
    - **the room is read without an effect that sets state.** The page is
      prerendered, so neither the address bar nor `localStorage` exists at
      first render, and the obvious `useEffect` is both a lint error and a

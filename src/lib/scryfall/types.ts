@@ -17,6 +17,8 @@ export interface CardFace {
   type_line?: string;
   oracle_text?: string;
   mana_cost?: string;
+  /** This face's colours. A double-faced card carries them per face. */
+  colors?: string[];
   image_uris?: ImageUris;
 }
 
@@ -46,6 +48,12 @@ export interface Card {
   card_faces?: CardFace[];
   image_uris?: ImageUris;
   mana_cost?: string;
+  /** Converted mana value. The front face's, on a double-faced card. */
+  cmc?: number;
+  /** What the card is, not what it can cast — absent on a two-faced card. */
+  colors?: string[];
+  /** What it costs across both faces and its rules text. Always present. */
+  color_identity?: string[];
   rarity?: Rarity;
   set?: string;
   set_name?: string;
