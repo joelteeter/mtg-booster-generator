@@ -121,6 +121,7 @@ describe("reading a pasted list", () => {
       name: "The Borg Queen",
       set: "TRC",
       number: "1",
+      wholeName: null,
     });
     // An apostrophe in the name, and a four-digit Secret Lair number.
     expect(lines[3]).toMatchObject({
@@ -208,6 +209,37 @@ describe("reading a pasted list", () => {
     ]);
   });
 
+  /*
+   * A hundred-card Star Trek list printed `Battle of Wolf 359` as
+   * `Lieutenant Commander Data`, which is card 359 of the set the page was
+   * showing, and `Deep Space 9` as card 9 of it. Both names end in a number,
+   * and the parser cannot tell that from a collector number — so it stops
+   * trying to, and keeps both readings for the lookup to settle.
+   */
+  it("keeps both readings of a name that ends in a number", () => {
+    const { lines } = parseProxyList(
+      [
+        "1 Deep Space 9",
+        "1 Battle of Wolf 359",
+        "1 Plains 318",
+        "1 Sol Ring",
+        "1 Deep Space 9 (TRK) 263",
+      ].join("\n"),
+    );
+    expect(lines).toMatchObject([
+      { name: "Deep Space", number: "9", wholeName: "Deep Space 9" },
+      {
+        name: "Battle of Wolf",
+        number: "359",
+        wholeName: "Battle of Wolf 359",
+      },
+      { name: "Plains", number: "318", wholeName: "Plains 318" },
+      { name: "Sol Ring", number: null, wholeName: null },
+      /* A set on the line settles it: the number is where the set says. */
+      { name: "Deep Space 9", set: "TRK", number: "263", wholeName: null },
+    ]);
+  });
+
   it("only reads bare set codes when it knows the sets", () => {
     const [line] = parseProxyList("6 forest neo 302").lines;
     expect(line).toMatchObject({ name: "forest neo", set: null, number: "302" });
@@ -281,6 +313,62 @@ describe("resolving a list against Scryfall", () => {
       "no set on the line, so TRC was used",
       "no collector number, so the set's own printing was taken",
     ]);
+  });
+
+  /*
+   * Both readings of a name that ends in a number, and which one wins.
+   * `Deep Space 9` is a card, and card 9 of the Star Trek set is `Command
+   * Subadjunct`: the shelf holds both, so only the right rule passes.
+   */
+  it("reads a trailing number as part of the name when that is a card", async () => {
+    const { collection } = shelf([
+      card("Deep Space 9", "trk", "263"),
+      card("Command Subadjunct", "trk", "9"),
+    ]);
+    const [entry] = await resolveProxyList(
+      parseProxyList("1 Deep Space 9"),
+      "trk",
+      { collection },
+    );
+    expect(entry.card?.name).toBe("Deep Space 9");
+    /* Nothing was substituted: these are the notes any bare name gets. */
+    expect(entry.notes).toEqual([
+      { kind: "assumed-set", set: "TRK" },
+      { kind: "assumed-printing" },
+    ]);
+  });
+
+  /*
+   * The name wins even when the card is somewhere else, because the number
+   * has no set on the line to be read against — it gets read against
+   * whichever set the page happens to be showing, and `359` against the
+   * wrong set is a confident, wrong card.
+   */
+  it("prefers the name to a number read against a set the line never named", async () => {
+    const { collection } = shelf([
+      card("Battle of Wolf 359", "trc", "57"),
+      card("Lieutenant Commander Data", "trk", "359"),
+    ]);
+    const [entry] = await resolveProxyList(
+      parseProxyList("1 Battle of Wolf 359"),
+      "trk",
+      { collection },
+    );
+    expect(entry.card?.name).toBe("Battle of Wolf 359");
+    expect(entry.notes).toEqual([
+      { kind: "other-set", asked: "TRK", got: "TRC" },
+    ]);
+  });
+
+  it("still takes a bare number as a printing when the line is not a card", async () => {
+    const { collection } = shelf([card("Plains", "trc", "318")]);
+    const [entry] = await resolveProxyList(
+      parseProxyList("1 Plains 318"),
+      "trc",
+      { collection },
+    );
+    expect(entry.card?.id).toBe("trc-318");
+    expect(entry.notes).toEqual([{ kind: "assumed-set", set: "TRC" }]);
   });
 
   /*

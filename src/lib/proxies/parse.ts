@@ -16,6 +16,11 @@
  * `6 forest neo 302` with no brackets at all, Moxfield's `*F*` foil marker,
  * category tags, and the section headings a deck export writes between its
  * parts.
+ *
+ * The one thing it will not do is decide something it cannot know. `Deep
+ * Space 9` is a card and `Plains 318` is a printing, and they are the same
+ * shape — so that line comes out with both readings on it and the lookup
+ * settles it.
  */
 
 export interface ProxyLine {
@@ -30,6 +35,17 @@ export interface ProxyLine {
   set: string | null;
   /** As typed: collector numbers are not always numbers (`123a`, `★`). */
   number: string | null;
+  /**
+   * The name with the trailing number still on it — `Deep Space 9` — set only
+   * when a bare number was taken off a line that named no set.
+   *
+   * Nothing in the format tells the end of a name from a collector number.
+   * `Plains 318` is a card and a printing of it; `Deep Space 9` is a card,
+   * and so is `Battle of Wolf 359`. Both readings are kept here and
+   * `resolve.ts` settles it the only way it can be settled: by asking which
+   * of them is a card.
+   */
+  wholeName: string | null;
 }
 
 export interface BadLine {
@@ -75,7 +91,13 @@ const TRAILING = /(\s+\*[A-Za-z]\*|\s+#[^\s#]+)+\s*$/;
  */
 const SET_AND_NUMBER = /[([]([A-Za-z0-9]{2,6})[)\]]\s*([^\s]+)?\s*$/;
 
-/** A trailing collector number with no set in front of it: `Plains 318`. */
+/**
+ * A trailing collector number with no set in front of it: `Plains 318`.
+ *
+ * Also the last word of `Deep Space 9`, which is why a line this matches
+ * keeps both readings. There is no pattern that separates them — only
+ * Scryfall knows which is a card.
+ */
 const BARE_NUMBER = /\s+(\d{1,5}[a-z★†]?)\s*$/i;
 
 /**
@@ -96,6 +118,9 @@ const BARE_SET_AND_NUMBER = /\s+([A-Za-z][A-Za-z0-9]{1,5})\s+(\d{1,5}[a-z★†]
  */
 export const matchName = (name: string): string =>
   (name.split("//")[0] ?? name).trim();
+
+/** One space between words, none at either end. */
+const tidy = (text: string): string => text.replace(/\s+/g, " ").trim();
 
 /**
  * `knownSets` are the codes Scryfall lists, which is what makes an
@@ -130,6 +155,7 @@ export function parseProxyList(
 
     let set: string | null = null;
     let number: string | null = null;
+    let wholeName: string | null = null;
     const m = SET_AND_NUMBER.exec(rest);
     if (m) {
       set = m[1].toUpperCase();
@@ -145,12 +171,13 @@ export function parseProxyList(
         const n = BARE_NUMBER.exec(rest);
         if (n) {
           number = n[1];
+          wholeName = tidy(rest);
           rest = rest.slice(0, n.index).trim();
         }
       }
     }
 
-    const name = rest.replace(/\s+/g, " ").trim();
+    const name = tidy(rest);
     if (!name) {
       bad.push({ line, raw: trimmed, why: "no card name on this line" });
       return;
@@ -159,7 +186,7 @@ export function parseProxyList(
       bad.push({ line, raw: trimmed, why: "asks for no copies" });
       return;
     }
-    lines.push({ line, raw: trimmed, qty, name, set, number });
+    lines.push({ line, raw: trimmed, qty, name, set, number, wholeName });
     total += qty;
   });
 

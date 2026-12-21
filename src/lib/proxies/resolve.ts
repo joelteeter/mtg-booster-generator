@@ -156,7 +156,45 @@ export async function resolveProxyList(
           };
     }),
   );
-  const exact = await runRound(first, deps);
+  /*
+   * Alongside it, the other reading of a name that ends in a number. `Deep
+   * Space 9` is a card and `Plains 318` is a printing of one; the line does
+   * not say which, so both are asked and the answer decides.
+   *
+   * A card by the whole name wins over the collector number, in the chosen
+   * set or out of it, because a name is something the line actually said. A
+   * bare number is not: there is no set on the line to read it against, so
+   * it gets read against whichever set the page happens to be showing — and
+   * `359` against the wrong set is a confident, wrong card.
+   *
+   * Three requests rather than one, but only for a list that has such a
+   * name in it: `runRound` sends nothing when nobody is asking.
+   */
+  const wholeAsks = (withSet: boolean) =>
+    gather(
+      out.flatMap(({ line }, index) => {
+        if (!line.wholeName) return [];
+        const name = normalizeName(line.wholeName);
+        const set = setFor(line);
+        return [
+          {
+            index,
+            id: withSet
+              ? { name: line.wholeName, set }
+              : { name: line.wholeName },
+            match: (c: Card) =>
+              normalizeName(cardName(c)) === name &&
+              (!withSet || sameSet(c.set, set)),
+          },
+        ];
+      }),
+    );
+
+  const [exact, wholeHere, wholeAnywhere] = await Promise.all([
+    runRound(first, deps),
+    runRound(wholeAsks(true), deps),
+    runRound(wholeAsks(false), deps),
+  ]);
 
   /*
    * Round two, for the lines whose printing does not exist: the same card in
@@ -166,7 +204,13 @@ export async function resolveProxyList(
   const second = gather(
     out
       .map(({ line }, index) => ({ line, index }))
-      .filter(({ index, line }) => !exact.has(index) && !!line.number)
+      .filter(
+        ({ index, line }) =>
+          !exact.has(index) &&
+          !wholeHere.has(index) &&
+          !wholeAnywhere.has(index) &&
+          !!line.number,
+      )
       .map(({ index, line }) => {
         const set = setFor(line);
         const name = normalizeName(line.name);
@@ -184,7 +228,13 @@ export async function resolveProxyList(
   const third = gather(
     out
       .map((_, index) => index)
-      .filter((index) => !exact.has(index) && !inSet.has(index))
+      .filter(
+        (index) =>
+          !exact.has(index) &&
+          !inSet.has(index) &&
+          !wholeHere.has(index) &&
+          !wholeAnywhere.has(index),
+      )
       .map((index) => {
         const name = normalizeName(out[index].line.name);
         return {
@@ -203,6 +253,29 @@ export async function resolveProxyList(
     const exactCard = exact.get(index);
     const inSetCard = inSet.get(index);
     const anywhereCard = anywhere.get(index);
+
+    /*
+     * The number turned out to be the end of the name. Nothing was
+     * substituted, so the notes are the ones any line with neither a set nor
+     * a number gets.
+     */
+    const hereByName = wholeHere.get(index);
+    if (hereByName) {
+      entry.card = hereByName;
+      entry.notes.push({ kind: "assumed-set", set: set.toUpperCase() });
+      entry.notes.push({ kind: "assumed-printing" });
+      return;
+    }
+    const elsewhereByName = wholeAnywhere.get(index);
+    if (elsewhereByName) {
+      entry.card = elsewhereByName;
+      entry.notes.push({
+        kind: "other-set",
+        asked: set.toUpperCase(),
+        got: (elsewhereByName.set ?? "").toUpperCase(),
+      });
+      return;
+    }
 
     if (exactCard) {
       entry.card = exactCard;
